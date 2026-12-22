@@ -1,0 +1,2 @@
+# ekonomist
+Ekonomist adamın hesabı
