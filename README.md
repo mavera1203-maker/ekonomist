@@ -15,8 +15,8 @@ Banka şifresi, kart numarası, kart PIN’i ve internet bankacılığı bilgile
 
 1. `uygulama-bilgisi.js` dosyasında `[AD SOYAD]` yazan yerlere adınızı girin. Yayın adresini öğrendikten sonra `adres` alanına yazın (paylaş düğmesi bu adresi kullanır).
 2. GitHub’da yeni bir depo açın (örnek ad: `kisisel-finans`). Depo **Public** olmalı; ücretsiz hesaplarda GitHub Pages yalnızca herkese açık depolarda çalışır.
-3. Bu klasördeki bütün dosyaları deponun ana dizinine yükleyin (bu depoda zaten yüklü) (**Add file › Upload files**). `.nojekyll` dosyası da yüklenmeli.
-4. Depoda **Settings › Pages** bölümüne gidin. **Source: Deploy from a branch**, **Branch: main**, klasör **/(root)** seçip **Save**’e basın.
+3. Uygulama dosyaları `docs/` klasöründedir (bu depoda zaten yüklü) (**Add file › Upload files**). `.nojekyll` dosyası da yüklenmeli.
+4. Depoda **Settings › Pages** bölümüne gidin. **Source: Deploy from a branch**, **Branch: main**, klasör **/docs** seçip **Save**’e basın.
 5. 1–2 dakika sonra adres görünür: `https://mavera1203-maker.github.io/ekonomist/`. GitHub Pages bu adresi otomatik olarak HTTPS ile sunar (**Enforce HTTPS** işaretli kalsın).
 
 ## Güncelleme yayınlarken
