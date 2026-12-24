@@ -458,7 +458,7 @@ P.yatirimlar = {
   t: 'Yatırımlar',
   top: () => `<button class="btn" data-act="assetNew">+ Varlık</button><button class="btn pri" data-act="trade">+ Alış / satış</button>`,
   html() {
-    const t = T(), pf = F.portfolio(S, t), ps = pf.ps.filter(p => p.qty > 0 || p.realized);
+    const t = T(), pf = F.portfolio(S, t), ps = pf.ps.filter(p => !p.a.contract && (p.qty > 0 || p.realized));
     let h = '<div class="grid">';
     const totPL = pf.unrealized + pf.realized;
     h += `<div class="kpis c12"><div><div class="lbl">Güncel portföy değeri</div><div class="big inv">${M(pf.value)}</div></div><div><div class="lbl">Maliyet (eldeki)</div><div class="big">${M(pf.cost)}</div></div><div><div class="lbl">Gerçekleşmemiş kâr/zarar</div><div class="big ${sgn(pf.unrealized)}">${F.fmt(pf.unrealized, 'TRY', { sign: 1 })}</div><div class="s">${pctTxt(pf.upct)}</div></div><div><div class="lbl">Gerçekleşmiş kâr/zarar</div><div class="big ${sgn(pf.realized)}">${F.fmt(pf.realized, 'TRY', { sign: 1 })}</div></div>

@@ -59,7 +59,7 @@
   };
   // yüzde: pct(25, 100) -> 25.0 (gösterim amaçlı, 1 ondalık)
   F.pct = (a, b) => (b ? F.mulDiv(a, 1000, b) / 10 : 0);
-  F.fmtPct = (p) => (Number.isFinite(p) ? (Math.round(p * 10) / 10).toLocaleString('tr-TR') + '%' : '—');
+  F.fmtPct = (p) => (Number.isFinite(p) ? (p < 0 ? '−%' : '%') + (Math.round(Math.abs(p) * 10) / 10).toLocaleString('tr-TR') : '—');
 
   /* ---------- Tarih ---------- */
   const p2 = n => String(n).padStart(2, '0');
@@ -115,6 +115,7 @@
     ['egitim', 'Eğitim ve gelişim', 0, ['Dil eğitimi', 'Kitap', 'Dergi', 'Kurs', 'Sertifika', 'Eğitim materyalleri']],
     ['eglence', 'Eğlence ve sosyal yaşam', 0, ['Sinema', 'Oyun', 'Dijital abonelikler', 'Tatil', 'Otel', 'Seyahat', 'Restoran', 'Sosyal aktiviteler']],
     ['finans', 'Finansal giderler', 1, ['Kredi faizi', 'Kredi kartı faizi', 'Banka komisyonu', 'Havale ve EFT', 'Sigorta', 'Vergi', 'Diğer finansal giderler']],
+    ['teknoloji', 'Teknoloji', 0, ['Elektronik', 'Telefon ve aksesuar', 'Bilgisayar', 'Yazılım ve uygulama']],
     ['diger', 'Diğer', 0, ['Hediyeler', 'Bağış', 'Beklenmedik giderler', 'Diğer']],
   ].map(([id, name, ess, subs]) => ({ id, type: 'gider', name, ess: !!ess, subs, sys: 1 }));
   F.INC = [
@@ -323,13 +324,48 @@
     const thisCut = y + '-' + p2(m) + '-' + p2(Math.min(day, F.dim(y, m)));
     return thisCut <= today ? thisCut : F.addMonths(y + '-' + p2(m) + '-01', -1, day);
   };
+  F.cutOnOrAfter = (date, day) => {
+    const [y, m] = date.split('-').map(Number);
+    const c = y + '-' + p2(m) + '-' + p2(Math.min(day, F.dim(y, m)));
+    return c >= date ? c : F.addMonths(y + '-' + p2(m) + '-01', 1, day);
+  };
+  // Taksitli kart harcamaları: her taksit, alışverişten sonraki ilk ekstreden başlayarak aylık yansır
+  F.cardInst = (state, a, today) => {
+    const items = [], fut = {};
+    if (!a.cutDay) return { items, unbilled: () => 0, future: [], left: 0 };
+    for (const t of F.live(state.tx)) {
+      if (t.kind !== 'gider' || t.acc !== a.id || !(t.inst > 1) || t.date > today) continue;
+      const n = Math.min(60, t.inst | 0), per = Math.floor(t.amt / n), first = F.cutOnOrAfter(t.date, a.cutDay);
+      const parts = [];
+      for (let k = 0; k < n; k++) parts.push({ cut: F.addMonths(first.slice(0, 8) + '01', k, a.cutDay), amt: k === 0 ? t.amt - per * (n - 1) : per });
+      items.push({ t, n, parts });
+    }
+    const unbilled = cut => items.reduce((s, it) => s + (it.stmt ? 0 : it.parts.filter(p => p.cut > cut).reduce((x, p) => x + p.amt, 0)), 0);
+    const last = F.cutBefore(today, a.cutDay);
+    // Ekstreden okunan taksit satırları (örn. 3/6): her grubun en son taksitinden sonra kalanlar gelecek ekstrelere yansır
+    const grp = {};
+    for (const t of F.live(state.tx)) {
+      if (t.acc !== a.id || !t.instInfo || t.date > today || t.instInfo.n >= t.instInfo.of) continue;
+      const k = String(t.desc || '').toLocaleLowerCase('tr-TR').replace(/\d+\s*\/\s*\d+|taksit|tks|[^a-zçğıöşü ]/g, ' ').replace(/\s+/g, ' ').trim() + '|' + t.instInfo.of + '|' + t.amt;
+      if (!grp[k] || grp[k].instInfo.n < t.instInfo.n || (grp[k].instInfo.n === t.instInfo.n && grp[k].date < t.date)) grp[k] = t;
+    }
+    for (const t of Object.values(grp)) {
+      const c0 = t.cut || F.cutOnOrAfter(t.date, a.cutDay), parts = [];
+      for (let k = 1; k <= t.instInfo.of - t.instInfo.n; k++) parts.push({ cut: F.addMonths(c0.slice(0, 8) + '01', k, a.cutDay), amt: t.amt });
+      items.push({ t, n: t.instInfo.of, parts, stmt: 1, billedFixed: t.instInfo.n });
+    }
+    for (const it of items) for (const p of it.parts) if (p.cut > last) fut[p.cut] = (fut[p.cut] || 0) + p.amt;
+    const future = Object.keys(fut).sort().map(c => ({ cut: c, amt: fut[c] }));
+    for (const it of items) { it.billed = it.stmt ? it.billedFixed + it.parts.filter(p => p.cut <= last).length : it.parts.filter(p => p.cut <= last).length; it.left = it.parts.filter(p => p.cut > last).reduce((x, p) => x + p.amt, 0); }
+    return { items, unbilled, future, left: future.reduce((s, x) => s + x.amt, 0) };
+  };
   F.card = (state, a, today) => {
     const bal = F.balances(state, today)[a.id] || 0;
     const total = Math.max(0, -bal);
     const cut = a.cutDay ? F.cutBefore(today, a.cutDay) : null;
     let stmt = 0, paidSince = 0, spendSince = 0, due = null;
     if (cut) {
-      stmt = Math.max(0, -(F.balances(state, cut)[a.id] || 0));
+      stmt = Math.max(0, -(F.balances(state, cut)[a.id] || 0) - F.cardInst(state, a, today).unbilled(cut));
       for (const t of F.live(state.tx)) {
         if (t.date <= cut || t.date > today) continue;
         if (t.kind === 'transfer' && t.to === a.id) paidSince += t.amt2 ?? t.amt;
@@ -342,7 +378,8 @@
     const stmtLeft = Math.max(0, stmt - paidSince);
     const minRate = a.minRate ?? F.dec(a.limit > 5000000 ? '40' : '20', 6);
     const min = Math.min(stmt, F.mulDiv(stmt, minRate, 100 * F.SCALE));
-    return { total, limit: a.limit || 0, avail: (a.limit || 0) - total, cut, due, stmt, stmtLeft, spendSince, paidSince, min, minLeft: Math.max(0, min - paidSince) };
+    const ins = F.cardInst(state, a, today);
+    return { total, limit: a.limit || 0, avail: (a.limit || 0) - total, cut, due, stmt, instLeft: ins.left, instFuture: ins.future, instItems: ins.items, stmtLeft, spendSince, paidSince, min, minLeft: Math.max(0, min - paidSince) };
   };
 
   /* ---------- Bütçe ve uyarılar ---------- */
@@ -566,7 +603,17 @@
     let p = null; for (const h of a.hist) if (h.d <= upto) p = h.p;
     return p;
   };
+  // BES sözleşmesi: alım-satım yerine dönemsel döküm değerleriyle izlenir
+  F.besVest = (start, today) => { if (!start) return null; const y = F.diffDays(start, today) / 365.25; return y >= 10 ? 60 : y >= 6 ? 35 : y >= 3 ? 15 : 0; };
+  F.besPos = (a, upto) => {
+    let h = { d: a.valAt || '', val: a.val || 0, contrib: a.contrib || 0, stateC: a.stateC || 0 };
+    if (upto && a.hist && a.hist.length) { h = null; for (const x of a.hist) if (x.d <= upto) h = x; if (!h) h = { val: 0, contrib: 0, stateC: 0 }; }
+    const vest = a.vest ?? 0, stateV = Math.round((h.stateC || 0) * vest / 100);
+    const value = (h.val || 0) + stateV, cost = h.contrib || 0;
+    return { a, qty: value ? 1 : 0, cost, value, priced: true, price: null, realized: 0, unrealized: (h.val || 0) - cost, upct: F.pct((h.val || 0) - cost, cost), fees: 0, buys: cost, sells: 0, income: 0, first: a.start || null, bes: { ...h, vest, stateV } };
+  };
   F.position = (state, a, upto) => {
+    if (a.contract) return F.besPos(a, upto);
     let qty = 0, cost = 0, realized = 0, fees = 0, buys = 0, sells = 0, income = 0, first = null;
     const tx = F.live(state.tx).filter(t => t.assetId === a.id && (!upto || t.date <= upto)).sort((x, y) => x.date < y.date ? -1 : x.date > y.date ? 1 : (x.ts || 0) - (y.ts || 0));
     for (const t of tx) {
@@ -597,6 +644,59 @@
     }
     const gain = v1 - v0 - buy + sell + inc;
     return { v0, v1, buy, sell, inc, gain, pct: F.pct(gain, v0 + buy) };
+  };
+
+  /* ---------- Finansal analiz (gerçek kayıtlardan) ---------- */
+  // Tamamlanmış son n ay (içinde bulunulan ay hariç)
+  F.doneMonths = (today, n) => { const out = []; for (let i = n; i >= 1; i--) out.push(F.ymAdd(F.ym(today), -i)); return out; };
+  F.firstTx = state => F.live(state.tx).reduce((m, t) => (!m || t.date < m ? t.date : m), null);
+  // Kategori eğilimi: son 3 tamamlanmış ay ile önceki 3 ay
+  F.catTrends = (state, today, k = 3) => {
+    const first = F.firstTx(state); if (!first) return [];
+    const ms = F.doneMonths(today, 2 * k), a = ms.slice(0, k), b = ms.slice(k);
+    if (F.ymEnd(a[0]) < first) return [];
+    const tot = list => { const o = {}; for (const m of list) { const fl = F.flows(state, m + '-01', F.ymEnd(m)); for (const [c, v] of Object.entries(fl.byCat)) o[c] = (o[c] || 0) + v.total; } return o; };
+    const A = tot(a), B = tot(b);
+    return [...new Set([...Object.keys(A), ...Object.keys(B)])].map(c => {
+      const prev = Math.round((A[c] || 0) / k), cur = Math.round((B[c] || 0) / k);
+      return { cat: c, prev, cur, diff: cur - prev, pct: prev ? F.pct(cur - prev, prev) : null };
+    }).sort((x, y) => y.diff - x.diff);
+  };
+  const normDesc = d => String(d || '').toLocaleLowerCase('tr-TR').replace(/[0-9*#.,:/\\-]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40);
+  // Tekrarlayan harcamalar: aynı açıklama, en az 3 farklı ayda, tutarı birbirine yakın
+  F.recurring = (state, today, months = 6) => {
+    const from = F.ymAdd(F.ym(today), -months) + '-01', g = {};
+    for (const t of F.live(state.tx)) {
+      if (t.kind !== 'gider' || t.date < from || t.date > today) continue;
+      const k = normDesc(t.desc); if (!k || k.length < 3) continue;
+      (g[k] = g[k] || []).push(t);
+    }
+    const out = [];
+    for (const [k, list] of Object.entries(g)) {
+      const ms = new Set(list.map(t => t.date.slice(0, 7))); if (ms.size < 3) continue;
+      const amts = list.map(t => t.tl ?? t.amt).sort((a, b) => a - b), med = amts[amts.length >> 1];
+      if (amts.filter(a => Math.abs(a - med) <= med * 0.15).length < 3) continue;
+      const last = list.reduce((m, t) => (t.date > m.date ? t : m));
+      out.push({ key: k, name: last.desc, cat: last.cat, months: ms.size, avg: Math.round(amts.reduce((a, b) => a + b, 0) / amts.length), yearly: med * 12, last: last.date });
+    }
+    return out.sort((a, b) => b.avg - a.avg);
+  };
+  // Ortalama aylık gelir, gider ve tasarruf (tamamlanmış aylardan)
+  F.averages = (state, today, n = 6) => {
+    const first = F.firstTx(state); if (!first) return null;
+    const ms = F.doneMonths(today, n).filter(m => F.ymEnd(m) >= first);
+    if (!ms.length) return null;
+    const fl = ms.map(m => ({ ym: m, ...F.flows(state, m + '-01', F.ymEnd(m)) }));
+    const avg = k => Math.round(fl.reduce((a, x) => a + x[k], 0) / fl.length);
+    const inc = avg('inc'), exp = avg('exp');
+    return { n: fl.length, months: fl, inc, exp, net: inc - exp, rate: F.pct(inc - exp, inc) };
+  };
+  // Önümüzdeki aylar için basit tahmin: ortalama gelir ve gider sürerse
+  F.outlook = (state, today, months = 3) => {
+    const av = F.averages(state, today, 6); if (!av) return null;
+    const s = F.summary(state, today), out = []; let bal = s.liquid;
+    for (let i = 1; i <= months; i++) { bal += av.net; out.push({ ym: F.ymAdd(F.ym(today), i), inc: av.inc, exp: av.exp, net: av.net, bal }); }
+    return { basis: av, start: s.liquid, months: out };
   };
 
   F.uid = (p = '') => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);

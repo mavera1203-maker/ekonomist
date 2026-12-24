@@ -6,8 +6,8 @@ const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const T = () => F.today();
 const M = k => F.fmt(k);
 const money = s => F.parse(s);
-const S = { acc: [], tx: [], rule: [], pay: [], debt: [], bud: [], goal: [], cat: [], slip: [], asset: [], set: {} };
-const KINDS = ['acc', 'rule', 'pay', 'debt', 'bud', 'goal', 'cat', 'slip', 'asset'];
+const S = { acc: [], tx: [], rule: [], pay: [], debt: [], bud: [], goal: [], cat: [], slip: [], asset: [], doc: [], set: {} };
+const KINDS = ['acc', 'rule', 'pay', 'debt', 'bud', 'goal', 'cat', 'slip', 'asset', 'doc'];
 const UI = { route: 'genel', ym: F.ym(T()), gran: 'ay', ptab: 'yak', hz: 30, f: {}, rep: { per: 'buay', type: 'ozet', cat: '', from: '', to: '' }, accOpen: null, inc: {} };
 
 /* ===================== Depo ===================== */
@@ -350,6 +350,7 @@ function txForm(kind, t = null, preset = {}) {
       { id: 'time', l: 'Saat', t: 'time' },
       { id: 'acc', l: kind === 'gelir' ? 'Yatırıldığı hesap' : 'Harcamanın yapıldığı hesap / kart', t: 'select', o: accList(kind === 'gelir' ? a => a.type !== 'kk' : null), req: 1 },
       kind === 'gider' ? { id: 'method', l: 'Ödeme yöntemi', t: 'select', o: [['', '—']].concat(METHODS.map(m => [m, m])) } : { t: 'info', html: '', key: 'y' },
+      kind === 'gider' ? { id: 'inst', l: 'Taksit sayısı', t: 'int', show: v => (accOf(v.acc) || {}).type === 'kk', h: 'Peşin alışverişte boş bırakın. Taksitler sonraki ekstrelere bölünerek yansır.' } : { t: 'info', html: '', key: 'y2' },
       { id: 'tlv', l: 'TL karşılığı', t: 'money', show: v => cur(v.acc) !== 'TRY', h: 'Raporlarda kullanılacak tutar. Boş bırakılırsa güncel kurla hesaplanır.' },
       { id: 'tags', l: 'Etiketler (virgülle ayırın)', t: 'text', list: allTags(), ph: 'Örn. tatil, iş' },
       { id: 'note', l: 'Not', t: 'textarea', full: 1 },
@@ -398,6 +399,7 @@ function txForm(kind, t = null, preset = {}) {
       if (!t) o.ts = Date.now();
       if (kind === 'gelir' || kind === 'gider') {
         Object.assign(o, { cat: v.cat, sub: kind === 'gider' ? v.sub : '', method: v.method || '', note: v.note || '' });
+        const ni = parseInt(v.inst, 10); if (kind === 'gider' && (accOf(v.acc) || {}).type === 'kk' && ni > 1) o.inst = Math.min(60, ni); else delete o.inst;
         if (v.doc) o.doc = v.doc; else delete o.doc;
         const c = cur(v.acc); delete o.tl;
         if (c !== 'TRY') { const x = v.tlv ? money(v.tlv) : F.toTRY(o.amt, c, rates()); if (x === null) return 'Bu para birimi için kur tanımlı değil. Ayarlar › Kurlar bölümünden girin veya TL karşılığını yazın.'; o.tl = x; }
